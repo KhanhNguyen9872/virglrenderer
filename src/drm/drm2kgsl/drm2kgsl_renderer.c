@@ -824,6 +824,22 @@ kgsl_import_dmabuf(int fd, int dmabuf_fd, uint32_t kgsl_flags)
 #ifndef MADV_COLLAPSE
 #define MADV_COLLAPSE 25
 #endif
+
+static pthread_once_t g_udmabuf_once = PTHREAD_ONCE_INIT;
+static int g_udmabuf_fd = -1;
+
+static void
+kgsl_udmabuf_open_once(void)
+{
+   g_udmabuf_fd = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+}
+
+static int
+kgsl_get_udmabuf_fd(void)
+{
+   pthread_once(&g_udmabuf_once, kgsl_udmabuf_open_once);
+   return g_udmabuf_fd;
+}
 /*
  * Allocate BO backing store that crosvm's GuestAccept share can actually pin.
  *
@@ -895,7 +911,7 @@ kgsl_alloc_thp_bo(int fd, uint64_t size, uint32_t kgsl_flags, int *out_dmabuf)
     * same non-movable reserve folio, so the BO stays zero-copy.  KGSL's dma_buf
     * attachment holds a ref to the udmabuf, so its fd can close after import.
     */
-   int udev = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+   int udev = kgsl_get_udmabuf_fd();
    if (udev < 0) {
       drm_err("open /dev/udmabuf failed: %s", strerror(errno));
       close(memfd);
@@ -908,7 +924,6 @@ kgsl_alloc_thp_bo(int fd, uint64_t size, uint32_t kgsl_flags, int *out_dmabuf)
       .size = map_size,
    };
    int udmabuf = ioctl(udev, UDMABUF_CREATE, &uc);
-   close(udev);
    if (udmabuf < 0) {
       drm_err("UDMABUF_CREATE failed: %s", strerror(errno));
       close(memfd);
@@ -933,7 +948,7 @@ kgsl_alloc_thp_bo(int fd, uint64_t size, uint32_t kgsl_flags, int *out_dmabuf)
 static int
 kgsl_arena_window(uint64_t offset, uint64_t size)
 {
-   int udev = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+   int udev = kgsl_get_udmabuf_fd();
    if (udev < 0) {
       drm_err("open /dev/udmabuf failed: %s", strerror(errno));
       return -1;
@@ -945,7 +960,6 @@ kgsl_arena_window(uint64_t offset, uint64_t size)
       .size = size,
    };
    int udmabuf = ioctl(udev, UDMABUF_CREATE, &uc);
-   close(udev);
    if (udmabuf < 0) {
       drm_err("UDMABUF_CREATE(arena off=0x%" PRIx64 " fd_off=0x%" PRIx64
               " size=0x%" PRIx64 ") failed: %s",
